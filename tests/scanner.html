@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Scanner tests</title></head>
+<body>
+<h1>Scanner tests</h1>
+<pre id="result">Running…</pre>
+<div hidden>
+  <input id="date"><input id="barcode"><input id="name"><input id="brand">
+  <input id="amount"><input id="calories"><span id="calculated"></span>
+  <span id="entries"></span><span id="total"></span><span id="entry-count"></span>
+  <span id="lookup-message"></span><span id="entry-message"></span>
+  <button id="scan-button"></button><button id="stop-scan"></button>
+  <div id="scanner-panel"><video id="scanner"></video><div id="camera-selection"><select id="camera-select"><option value="">Automatic</option></select></div><p id="camera-info"></p></div>
+  <form id="lookup-form"><button></button></form>
+  <form id="entry-form"><button id="add-button"></button></form>
+</div>
+<script>
+  localStorage.removeItem("scalecentric.camera");
+  window.fetch = async () => ({ ok: true, json: async () => ({ entries: [] }) });
+  const formats = { EAN_13: 1, EAN_8: 2, UPC_A: 3, UPC_E: 4, ITF: 5 };
+  Object.entries(formats).forEach(([name, value]) => { formats[value] = name; });
+  window.ZXingBrowser = {
+    BarcodeFormat: formats,
+    BrowserMultiFormatReader: class {
+      async decodeFromVideoElement(video, callback) {
+        window.scan = (code, format) => callback({
+          getText: () => code, getBarcodeFormat: () => formats[format]
+        });
+        return { stop() { window.decoderStopped = true; } };
+      }
+    }
+  };
+  Object.defineProperty(navigator, "mediaDevices", { value: {
+    enumerateDevices: async () => window.cameraDevices || [
+      { kind: "videoinput", deviceId: "back-1", label: "camera2 0, facing back" },
+      { kind: "videoinput", deviceId: "back-2", label: "camera2 2, facing back" }
+    ],
+    getUserMedia: async (constraints) => {
+      window.cameraConstraints = constraints;
+      if (window.failCamera) throw new DOMException("Camera failed", "NotFoundError");
+      if (window.pendingCamera) return await new Promise(resolve => { window.resolveCamera = resolve; });
+      const track = {
+        label: constraints.video.deviceId?.exact === "back-1" ? "camera2 0, facing back" : "camera2 2, facing back",
+        getSettings() { return { deviceId: constraints.video.deviceId?.exact || "back-2" }; },
+        stop() { window.cameraStopped = true; },
+        getCapabilities() { return { focusMode: window.focusModes || [] }; },
+        getConstraints() { return { width: { ideal: 1280 }, advanced: [{ exposureMode: "continuous" }] }; },
+        async applyConstraints(value) {
+          window.focusConstraints = value;
+          if (window.pendingFocus) await new Promise(resolve => { window.resolveFocus = resolve; });
+          if (window.failFocus) throw new Error("Focus failed");
+        }
+      };
+      return { getTracks: () => [track], getVideoTracks: () => [track] };
+    }
+  } });
+  Object.defineProperty(document.getElementById("scanner"), "srcObject", { writable: true });
+  document.getElementById("scanner").play = async () => {
+    if (window.failPlay) throw new Error("Playback failed");
+  };
+</script>
+<script src="../app.js"></script>
+<script>
+  (async () => {
+    function check(condition, message) { if (!condition) throw new Error(message); }
+    try {
+      const cases = [
+        ["3017620422003", "EAN_13", true], ["3017620422004", "EAN_13", false],
+        ["12345670", "EAN_8", true], ["012345678905", "UPC_A", true],
+        ["04252614", "UPC_E", true], ["04252615", "UPC_E", false],
+        ["04252614", "EAN_8", false], ["10012345678902", "ITF", true],
+        ["3017620422003", "ITF", false],
+        ["not a barcode", "EAN_13", false]
+      ];
+      for (const [code, format, expected] of cases) {
+        check(validScannedBarcode(code, format) === expected, `Unexpected result: ${code} (${format})`);
+      }
+      window.focusModes = ["continuous"];
+      document.getElementById("scan-button").click();
+      await new Promise(resolve => setTimeout(resolve, 0));
+      check(typeof window.scan === "function", "Mock scanner did not start");
+      check(window.cameraConstraints.video.width.ideal === 1280, "High resolution not requested");
+      check(window.cameraConstraints.video.deviceId.exact === "back-1", "Camera 0 not preferred");
+      check(!document.getElementById("camera-selection").hidden && document.getElementById("camera-select").options.length === 3,
+        "Camera choices not shown");
+      check(!document.getElementById("camera-select").disabled, "Camera selector is disabled while scanning");
+      check(document.getElementById("camera-info").textContent.includes("camera2 0"), "Current camera not shown");
+      check(window.focusConstraints.advanced[1].focusMode === "continuous", "Continuous autofocus not requested");
+      check(window.focusConstraints.width.ideal === 1280 && window.focusConstraints.advanced[0].exposureMode === "continuous",
+        "Existing constraints not preserved");
+      for (let i = 0; i < 3; i++) await window.scan("3017620422004", "EAN_13");
+      check(!document.getElementById("barcode").value, "Accepted an invalid checksum");
+      for (let i = 0; i < 2; i++) await window.scan("3017620422003", "EAN_13");
+      check(!document.getElementById("barcode").value, "Accepted fewer than three readings");
+      await window.scan("4006381333931", "EAN_13");
+      await window.scan("3017620422003", "EAN_13");
+      await window.scan("3017620422003", "EAN_13");
+      check(!document.getElementById("barcode").value, "Accepted non-matching readings");
+      await window.scan("3017620422003", "EAN_13");
+      check(document.getElementById("barcode").value === "3017620422003", "Valid scan not accepted");
+      check(document.getElementById("lookup-message").textContent.includes("Compare"), "Confirmation missing");
+      check(!document.getElementById("name").value, "Looked up without confirmation");
+      check(window.cameraStopped && window.decoderStopped, "Camera or decoder not stopped");
+      document.getElementById("scan-button").click();
+      await new Promise(resolve => setTimeout(resolve, 0));
+      window.cameraStopped = false;
+      document.getElementById("camera-select").value = "back-2";
+      document.getElementById("camera-select").dispatchEvent(new Event("change"));
+      await new Promise(resolve => setTimeout(resolve, 0));
+      check(window.cameraStopped && window.cameraConstraints.video.deviceId.exact === "back-2",
+        "Switching cameras did not stop the old stream or request the selected device");
+      check(!document.getElementById("camera-select").disabled, "Camera selector is disabled after switching");
+      check(document.getElementById("camera-info").textContent.includes("camera2 2"), "Selected camera not shown");
+      check(localStorage.getItem("scalecentric.camera") === "back-2", "Selected camera not saved");
+      document.getElementById("stop-scan").click();
+      document.getElementById("scan-button").click();
+      await new Promise(resolve => setTimeout(resolve, 0));
+      check(window.cameraConstraints.video.deviceId.exact === "back-2", "Saved camera was not reused");
+      document.getElementById("camera-select").value = "";
+      document.getElementById("camera-select").dispatchEvent(new Event("change"));
+      await new Promise(resolve => setTimeout(resolve, 0));
+      check(localStorage.getItem("scalecentric.camera") === "" &&
+        window.cameraConstraints.video.facingMode.ideal === "environment", "Automatic camera choice not saved");
+      document.getElementById("camera-select").value = "back-2";
+      document.getElementById("camera-select").dispatchEvent(new Event("change"));
+      await new Promise(resolve => setTimeout(resolve, 0));
+      document.getElementById("stop-scan").click();
+      window.failCamera = true;
+      document.getElementById("scan-button").click();
+      await new Promise(resolve => setTimeout(resolve, 0));
+      check(document.getElementById("camera-select").value === "", "Failed camera selection was not reset");
+      check(document.getElementById("lookup-message").textContent.includes("automatic camera"), "Camera failure not shown");
+      window.failCamera = false;
+      cameraPreference = null;
+      localStorage.removeItem("scalecentric.camera");
+      window.cameraDevices = [
+        { kind: "videoinput", deviceId: "back-2", label: "Rear camera" },
+        { kind: "videoinput", deviceId: "front", label: "Front camera" }
+      ];
+      document.getElementById("scan-button").click();
+      await new Promise(resolve => setTimeout(resolve, 0));
+      check(window.cameraConstraints.video.facingMode.ideal === "environment", "Fallback rear camera not used");
+      document.getElementById("stop-scan").click();
+      window.cameraDevices = null;
+      window.focusConstraints = null;
+      window.focusModes = [];
+      document.getElementById("scan-button").click();
+      await new Promise(resolve => setTimeout(resolve, 0));
+      check(window.focusConstraints === null, "Autofocus requested when unsupported");
+      document.getElementById("stop-scan").click();
+      window.focusModes = ["continuous"];
+      window.failFocus = true;
+      document.getElementById("scan-button").click();
+      await new Promise(resolve => setTimeout(resolve, 0));
+      check(document.getElementById("lookup-message").textContent.includes("autofocus"), "Autofocus failure not shown");
+      check(!document.getElementById("scanner-panel").hidden, "Autofocus failure stopped scanner");
+      document.getElementById("stop-scan").click();
+      window.failFocus = false;
+      window.pendingFocus = true;
+      window.cameraStopped = false;
+      window.scan = undefined;
+      document.getElementById("scan-button").click();
+      await new Promise(resolve => setTimeout(resolve, 0));
+      document.getElementById("stop-scan").click();
+      window.resolveFocus();
+      await new Promise(resolve => setTimeout(resolve, 0));
+      check(window.cameraStopped && !window.scan && document.getElementById("scanner-panel").hidden,
+        "Camera was not stopped while autofocus was pending");
+      window.pendingFocus = false;
+      window.cameraStopped = false;
+      window.failPlay = true;
+      document.getElementById("scan-button").click();
+      await new Promise(resolve => setTimeout(resolve, 0));
+      check(window.cameraStopped, "Camera was not stopped after playback failure");
+      check(document.getElementById("lookup-message").textContent.includes("Playback failed"), "Playback failure not shown");
+      window.failPlay = false;
+      window.cameraStopped = false;
+      window.pendingCamera = true;
+      document.getElementById("scan-button").click();
+      await new Promise(resolve => setTimeout(resolve, 0));
+      document.getElementById("stop-scan").click();
+      window.resolveCamera({ getTracks: () => [{ stop() { window.cameraStopped = true; } }] });
+      await new Promise(resolve => setTimeout(resolve, 0));
+      check(window.cameraStopped && document.getElementById("scanner-panel").hidden, "Pending camera was not closed");
+      document.getElementById("result").textContent = "All scanner tests passed.";
+    } catch (error) {
+      document.getElementById("result").textContent = `FAILED: ${error.message}`;
+      throw error;
+    }
+  })();
+</script>
+</body>
+</html>

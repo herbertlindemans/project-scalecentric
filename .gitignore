@@ -1,0 +1,5 @@
+__pycache__/
+*.py[cod]
+diary.sqlite3*
+hardware_client/data/
+.venv/
