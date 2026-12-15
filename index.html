@@ -13,7 +13,12 @@
   <header class="topbar">
     <div class="topbar-inner">
       <a class="brand" href="/" aria-label="ScaleCentric home"><span class="brand-icon">✳</span> scalecentric<span class="brand-dot">.</span></a>
-      <span class="top-label">YOUR FOOD DIARY</span>
+      <div class="topbar-actions">
+        <span class="top-label">YOUR FOOD DIARY</span>
+        <form method="post" action="/auth/logout">
+          <button class="logout-button" type="submit" aria-label="Log out">Log out</button>
+        </form>
+      </div>
     </div>
   </header>
   <main>

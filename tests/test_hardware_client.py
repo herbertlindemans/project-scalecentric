@@ -14,6 +14,7 @@ from hardware_client.backend import Backend, Outbox
 from hardware_client.__main__ import run, scanner_loop
 from hardware_client.core import Food, WeighingSession
 from hardware_client.devices import MockCamera, MockScale, ScaleSensor, save_calibration
+from server_support import running_server
 
 
 FOOD = Food("3017620422003", "Example", "Brand", 200)
@@ -108,18 +109,17 @@ class BackendIntegrationTests(unittest.TestCase):
     def setUpClass(cls):
         cls.temp = tempfile.TemporaryDirectory()
         cls.previous = app.DATABASE
+        cls.previous_auth = app.AUTH_ENABLED
+        app.AUTH_ENABLED = False
         app.DATABASE = Path(cls.temp.name) / "server.sqlite3"
-        app.init_db()
-        cls.server = app.ThreadingHTTPServer(("127.0.0.1", 0), app.Handler)
-        cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
-        cls.thread.start()
+        cls.server = running_server(app.app)
+        cls.port = cls.server.__enter__()
 
     @classmethod
     def tearDownClass(cls):
-        cls.server.shutdown()
-        cls.server.server_close()
-        cls.thread.join()
+        cls.server.__exit__(None, None, None)
         app.DATABASE = cls.previous
+        app.AUTH_ENABLED = cls.previous_auth
         cls.temp.cleanup()
 
     def setUp(self):
@@ -128,7 +128,7 @@ class BackendIntegrationTests(unittest.TestCase):
             db.execute("DELETE FROM entry_requests")
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.backend = Backend(f"http://127.0.0.1:{self.server.server_port}")
+        self.backend = Backend(f"http://127.0.0.1:{self.port}")
         self.outbox = Outbox(Path(self.tmp.name) / "queue.sqlite3", self.backend)
 
     def entries(self):

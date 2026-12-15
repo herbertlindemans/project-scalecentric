@@ -1,0 +1,8 @@
+*
+!Dockerfile
+!.dockerignore
+!app.py
+!app.js
+!index.html
+!style.css
+!requirements.txt

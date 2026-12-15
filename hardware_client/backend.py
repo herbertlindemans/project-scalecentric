@@ -5,6 +5,8 @@ from contextlib import contextmanager
 import json
 import logging
 import math
+import os
+import base64
 from pathlib import Path
 import sqlite3
 import threading
@@ -30,6 +32,11 @@ class Backend:
 
     def request(self, path, payload=None, key=None):
         headers = {"Accept": "application/json"}
+        username = os.environ.get("SCALECENTRIC_USERNAME")
+        password = os.environ.get("SCALECENTRIC_PASSWORD")
+        if username and password:
+            credentials = base64.b64encode(f"{username}:{password}".encode("utf-8")).decode("ascii")
+            headers["Authorization"] = f"Basic {credentials}"
         body = None
         if payload is not None:
             headers["Content-Type"] = "application/json"

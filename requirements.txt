@@ -1,0 +1,8 @@
+fastapi==0.128.8
+boto3>=1.34,<2.0
+psycopg[binary]==3.2.10
+Authlib==1.6.6
+httpx==0.28.1
+itsdangerous==2.2.0
+python-multipart==0.0.20
+uvicorn==0.39.0
